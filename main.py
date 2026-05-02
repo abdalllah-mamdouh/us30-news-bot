@@ -4,6 +4,8 @@ import random
 import os
 from dotenv import load_dotenv
 from logger import logger
+from datetime import datetime, timezone
+import threading
 
 load_dotenv()
 
@@ -140,69 +142,6 @@ def emit_update():
         logger.error(f"Emit update error: {e}")
 
 
-def process_article(article):
-    if not is_new(article):
-        return
-
-    logger.info(f"New article: {article['title'][:60]}")
-    save_article(article)
-
-    relevant = filter_single(article)
-
-    if not relevant:
-        logger.info(f"Skip: not relevant — {article['title'][:50]}")
-        try:
-            storage = load_storage()
-            storage["articles"][article["link"]]["analyzed"] = True
-            storage["articles"][article["link"]]["relevant"] = False
-            save_storage(storage)
-            emit_update()
-        except Exception as e:
-            logger.error(f"Skip save error: {e}")
-        return
-
-    logger.info(f"Relevant! Scraping: {article['title'][:50]}")
-
-    try:
-        article_with_content = scrape_article(article)
-    except Exception as e:
-        logger.error(f"Scrape error: {e}")
-        article_with_content = article
-
-    result = analyze_single(article_with_content)
-
-    if not result:
-        return
-
-    logger.info(f"[{result['direction']}][{result['impact']}] {result['reason']}")
-
-    try:
-        storage = load_storage()
-        storage["articles"][article["link"]].update({
-            "analyzed": True,
-            "relevant": True,
-            "full_content": article_with_content.get("full_content", ""),
-            "direction": result["direction"],
-            "impact": result["impact"],
-            "reason": result["reason"],
-            "key_insight": result["key_insight"]
-        })
-        save_storage(storage)
-        emit_update()
-    except Exception as e:
-        logger.error(f"Result save error: {e}")
-        return
-
-    if result["impact"] in ["HIGH", "MEDIUM"]:
-        try:
-            emoji = "🟢" if result["direction"] == "BULLISH" else "🔴" if result["direction"] == "BEARISH" else "⚪"
-            msg = f"{emoji} <b>{result['direction']}</b> [{result['impact']}]\n\n<b>{article['title']}</b>\n\n{result['reason']}\n\n<i>{result['key_insight']}</i>\n\n<a href='{article['link']}'>Read more</a>"
-            send_message(msg)
-            logger.info(f"Telegram alert sent: {article['title'][:50]}")
-        except Exception as e:
-            logger.error(f"Telegram error: {e}")
-
-
 def run_investing():
     try:
         logger.info("[Investing.com] Fetching...")
@@ -243,10 +182,166 @@ def run_trump():
 
 
 def run_all():
-    run_investing()
-    run_cnbc()
-    run_trump()
+    t1 = threading.Thread(target=run_investing)
+    t2 = threading.Thread(target=run_cnbc)
+    t3 = threading.Thread(target=run_trump)
+    t1.start()
+    t2.start()
+    t3.start()
+    t1.join()
+    t2.join()
+    t3.join()
 
+def is_new_or_updated(article):
+    try:
+        storage = load_storage()
+        link = article["link"]
+
+        if link not in storage["articles"]:
+            return True, "new"
+
+        stored = storage["articles"][link]
+
+        if stored.get("analyzed") and stored.get("relevant"):
+            stored_ts = stored.get("published_ts", "")
+            current_ts = article.get("published_ts", "")
+            if stored_ts and current_ts and stored_ts != current_ts:
+                return True, "updated"
+
+        return False, "exists"
+
+    except Exception as e:
+        logger.error(f"Storage check error: {e}")
+        return False, "error"
+
+
+def process_article(article):
+    is_new, reason = is_new_or_updated(article)
+
+    if not is_new:
+        return
+
+    if reason == "updated":
+        logger.info(f"Updated: {article['title'][:60]}")
+        process_updated_article(article)
+    else:
+        logger.info(f"New: {article['title'][:60]}")
+        process_new_article(article)
+
+
+def process_new_article(article):
+    save_article(article)
+
+    relevant = filter_single(article)
+
+    if not relevant:
+        logger.info(f"Skip: not relevant — {article['title'][:50]}")
+        try:
+            storage = load_storage()
+            storage["articles"][article["link"]]["analyzed"] = True
+            storage["articles"][article["link"]]["relevant"] = False
+            save_storage(storage)
+            emit_update()
+        except Exception as e:
+            logger.error(f"Skip save error: {e}")
+        return
+
+    logger.info(f"Relevant! Scraping: {article['title'][:50]}")
+
+    try:
+        article_with_content = scrape_article(article)
+    except Exception as e:
+        logger.error(f"Scrape error: {e}")
+        article_with_content = article
+
+    result = analyze_single(article_with_content)
+    if not result:
+        return
+
+    logger.info(f"[{result['direction']}][{result['impact']}] {result['reason']}")
+
+    try:
+        storage = load_storage()
+        storage["articles"][article["link"]].update({
+            "analyzed": True,
+            "relevant": True,
+            "full_content": article_with_content.get("full_content", ""),
+            "direction": result["direction"],
+            "impact": result["impact"],
+            "reason": result["reason"],
+            "key_insight": result["key_insight"]
+        })
+        save_storage(storage)
+        emit_update()
+    except Exception as e:
+        logger.error(f"Result save error: {e}")
+        return
+
+    if result["impact"] in ["HIGH", "MEDIUM"]:
+        try:
+            emoji = "🟢" if result["direction"] == "BULLISH" else "🔴" if result["direction"] == "BEARISH" else "⚪"
+            msg = f"{emoji} <b>{result['direction']}</b> [{result['impact']}]\n\n<b>{article['title']}</b>\n\n{result['reason']}\n\n<i>{result['key_insight']}</i>\n\n<a href='{article['link']}'>Read more</a>"
+            send_message(msg)
+            logger.info(f"Telegram alert sent")
+        except Exception as e:
+            logger.error(f"Telegram error: {e}")
+
+
+def process_updated_article(article):
+    try:
+        # جيب التحليل القديم
+        storage = load_storage()
+        old_article = storage["articles"][article["link"]]
+        logger.info(f"Re-analyzing update: {article['title'][:50]}")
+
+        # جيب المحتوى الجديد
+        try:
+            article_with_content = scrape_article(article)
+        except Exception as e:
+            logger.error(f"Scrape error on update: {e}")
+            article_with_content = article
+
+        # حلل التغيير
+        from analyzer import analyze_update
+        result = analyze_update(old_article, article_with_content)
+
+        if not result:
+            return
+
+        logger.info(f"Update analysis: changed={result.get('changed')} [{result['direction']}][{result['impact']}]")
+
+        # حدث الـ storage
+        storage["articles"][article["link"]].update({
+            "published_ts": article.get("published_ts", ""),
+            "direction": result["direction"],
+            "impact": result["impact"],
+            "reason": result["reason"],
+            "key_insight": result["key_insight"],
+            "full_content": article_with_content.get("full_content", ""),
+            "last_updated": datetime.now(timezone.utc).isoformat(),
+            "change_summary": result.get("change_summary", "")
+        })
+        save_storage(storage)
+        emit_update()
+
+        # بعت alert لو في تغيير مهم
+        if result.get("changed") and result["impact"] in ["HIGH", "MEDIUM"]:
+            try:
+                emoji = "🟢" if result["direction"] == "BULLISH" else "🔴" if result["direction"] == "BEARISH" else "⚪"
+                msg = (
+                    f"⚡ <b>UPDATE</b> {emoji} {result['direction']} [{result['impact']}]\n\n"
+                    f"<b>{article['title']}</b>\n\n"
+                    f"<b>What changed:</b> {result.get('change_summary', '')}\n\n"
+                    f"<i>{result['key_insight']}</i>\n\n"
+                    f"<a href='{article['link']}'>Read more</a>"
+                )
+                send_message(msg)
+                logger.info(f"Update alert sent")
+            except Exception as e:
+                logger.error(f"Telegram update error: {e}")
+
+    except Exception as e:
+        logger.error(f"Process update error: {e}")
 
 if __name__ == "__main__":
     logger.info("=== US30 News Bot Started ===")

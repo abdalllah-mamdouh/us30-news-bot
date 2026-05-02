@@ -9,6 +9,46 @@ load_dotenv()
 
 client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
+def analyze_update(old_article, new_article):
+    old_content = old_article.get("full_content", old_article.get("title", ""))
+    new_content = new_article.get("full_content", new_article.get("title", ""))
+
+    message = client.messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=600,
+        messages=[{
+            "role": "user",
+            "content": f"""A news article about US30 (Dow Jones) has been updated.
+
+PREVIOUS VERSION:
+Title: {old_article.get('title', '')}
+Analysis: {old_article.get('direction', '')} [{old_article.get('impact', '')}]
+Reason: {old_article.get('reason', '')}
+Content: {old_content[:500]}
+
+UPDATED VERSION:
+Title: {new_article.get('title', '')}
+Content: {new_content[:500]}
+
+Analyze what changed and its impact on US30.
+
+Reply ONLY with this JSON:
+{{
+  "direction": "BULLISH" | "BEARISH" | "NEUTRAL",
+  "impact": "HIGH" | "MEDIUM" | "LOW",
+  "reason": "max 15 words",
+  "key_insight": "max 20 words",
+  "changed": true | false,
+  "change_summary": "what specifically changed and why it matters, max 20 words"
+}}"""
+        }]
+    )
+
+    import json
+    text = message.content[0].text.strip()
+    if "```" in text:
+        text = text.split("```")[1].replace("json", "").strip()
+    return json.loads(text)
 
 def filter_relevant(articles):
     if not articles:

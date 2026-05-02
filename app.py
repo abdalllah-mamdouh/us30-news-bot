@@ -155,7 +155,17 @@ HTML = """
   .analysis-card.neutral .analysis-insight { border-left-color: var(--border-2); background: var(--bg-4); }
 
   .empty { text-align: center; padding: 3rem 1rem; color: var(--text-3); font-size: 12px; font-family: 'JetBrains Mono', monospace; }
-</style>
+.upd-badge {
+    font-size: 9px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: #261f00;
+    color: #eab308;
+    border: 1px solid #3d3000;
+    font-family: 'JetBrains Mono', monospace;
+    letter-spacing: 0.06em;
+}
+  </style>
 </head>
 <body>
 
@@ -283,20 +293,23 @@ function renderAnalysis(items) {
   document.getElementById('analysis-count').textContent = items.length + ' analyzed';
   const p = document.getElementById('analysis-panel');
   if (!items.length) { p.innerHTML = '<div class="empty">run analyzer.py to see insights</div>'; return; }
-  p.innerHTML = items.map(n => {
+p.innerHTML = items.map(n => {
     const dir = (n.direction || 'NEUTRAL').toLowerCase();
+    const isUpdated = n.last_updated ? true : false;
+    const updatedBadge = isUpdated ? '<span class="upd-badge">UPDATED</span>' : '';
     return `
     <a class="analysis-card ${dir}" href="${n.link}" target="_blank">
       <div class="analysis-top">
         <div class="analysis-badges">
           <span class="dir-tag ${dir}">${n.direction || 'NEUTRAL'}</span>
           <span class="imp-tag imp-${n.impact}">${n.impact}</span>
+          ${updatedBadge}
         </div>
-        <span class="card-time">${fmt(n.published_ts)}</span>
       </div>
       <div class="analysis-title">${n.title}</div>
       ${n.reason ? `<div class="analysis-reason">${n.reason}</div>` : ''}
       ${n.key_insight ? `<div class="analysis-insight">${n.key_insight}</div>` : ''}
+${n.change_summary ? `<div class="analysis-reason" style="color: var(--yellow);">⚡ ${n.change_summary}</div>` : ''}
     </a>`;
   }).join('');
 }
