@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+.env
+logs/
+news_storage.json
+*.html
+test_*.py
+debug_*.py
+article_debug.html
+ff_debug.html
+inv_debug.html
